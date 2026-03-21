@@ -2,26 +2,26 @@
 """
 Enclose Horse Daily Puzzle Scraper
 ===================================
-Fetches the daily puzzle from enclose.horse and exports it as a CSV grid.
+Fetches the daily puzzle from enclose.horse and exports it in the
+assignment input format.
 
 Usage:
     python enclose_horse_scraper.py                     # Today's puzzle
     python enclose_horse_scraper.py 2026-03-12          # Specific date
     python enclose_horse_scraper.py 2026-03-01 2026-03-12  # Date range
 
-Output CSV format (matches HorseEnclose75.csv style):
-    W = Water / Wall (impassable)
-    G = Grass (open tile)
-    H = Horse
-    C = Cherry (+3 bonus)
-    GA = Golden Apple / Gem (+10 bonus)
-    B = Bee Swarm / Skull (-5 penalty)
-    P1, P2, ... = Portal pairs (teleportation links)
+Output format (matches AlgoBOWL spec):
+    Line 1: W (wall budget)
+    Line 2: R C (rows, columns)
+    Next R lines: grid characters
+        # = water, . = grass, H = horse, W = wall
+        a = apple, b = bee, c = cherry, p = portal
+    Next line: P (number of portal pairs)
+    Next P lines: r1 c1 r2 c2 (0-indexed portal pair positions)
 
 API: https://enclose.horse/api/daily/{YYYY-MM-DD}
 """
 
-import csv
 import json
 import sys
 import requests
@@ -29,6 +29,18 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 
 API_URL = "https://enclose.horse/api/daily/{date}"
+
+# API tile symbols -> assignment format symbols
+TILE_MAP = {
+    ".": ".",   # grass
+    "~": "#",   # water
+    "H": "H",   # horse
+    "C": "c",   # cherry
+    "G": "a",   # golden apple -> apple
+    "S": "b",   # skull/bee swarm -> bee
+    "W": "W",   # wall
+    "#": "#",   # wall -> water (treat as impassable)
+}
 
 
 def fetchPuzzle(puzzleDate: str) -> dict:
@@ -39,73 +51,59 @@ def fetchPuzzle(puzzleDate: str) -> dict:
     return resp.json()
 
 
-def convertMapToCSVGrid(map_str: str) -> list[list[str]]:
+def convertToInputFormat(data: dict) -> str:
     """
-    Convert the API map string to CSV grid format.
+    Convert API response to the AlgoBOWL assignment input format.
+    """
+    map_str = data.get("map", "")
+    budget = data.get("budget", 0)
 
-    API symbols → CSV codes:
-        .  → G   (grass)
-        ~  → W   (water)
-        H  → H   (horse)
-        C  → C   (cherry)
-        G  → GA  (golden apple / gem)
-        S  → B   (bee swarm / skull)
-        W or #  → W   (wall - pre-placed)
-        0-9, a-z → portal pairs (P1, P2, P3, ...)
-    """
     lines = [line for line in map_str.splitlines() if line.strip()]
+    rows = len(lines)
+    cols = len(lines[0]) if lines else 0
 
-    # First pass: collect portal characters and assign pair labels
-    portalChars = {}  # char -> list of (row, col) positions
+    # First pass: collect portal characters and their positions
+    portalChars = {}  # char -> list of (row, col)
     for r, line in enumerate(lines):
         for c, ch in enumerate(line):
-            if ch in "0123456789abcdefghijklmnopqrstuvwxyz":
+            if ch in "0123456789abcdefghijklmnopqrstuvwxyz" and ch not in TILE_MAP:
                 portalChars.setdefault(ch, []).append((r, c))
 
-    # Assign portal pair labels: P1, P2, P3, ... for each unique portal character
-    puzzleLabelMap = {}  # (row, col) -> label like "P1"
-    pairIndex = 1
+    # Build portal pairs list
+    portalPairs = []
     for ch in sorted(portalChars.keys()):
         positions = portalChars[ch]
-        for pos in positions:
-            puzzleLabelMap[pos] = f"P{pairIndex}"
-        pairIndex += 1
+        if len(positions) == 2:
+            r1, c1 = positions[0]
+            r2, c2 = positions[1]
+            portalPairs.append((r1, c1, r2, c2))
+        else:
+            print(f"  Warning: portal '{ch}' has {len(positions)} positions (expected 2)")
 
-    # Second pass: build the grid
-    grid = []
+    # Second pass: build the grid lines
+    gridLines = []
     for r, line in enumerate(lines):
         row = []
         for c, ch in enumerate(line):
-            if (r, c) in puzzleLabelMap:
-                row.append(puzzleLabelMap[(r, c)])
-            elif ch == ".":
-                row.append("G")
-            elif ch == "~":
-                row.append("W")
-            elif ch == "H":
-                row.append("H")
-            elif ch == "C":
-                row.append("C")
-            elif ch == "G":
-                row.append("GA")
-            elif ch == "S":
-                row.append("B")
-            elif ch in ("W", "#"):
-                row.append("W")
+            if ch in portalChars:
+                row.append("p")
+            elif ch in TILE_MAP:
+                row.append(TILE_MAP[ch])
             else:
-                # Unknown character — treat as grass with a warning
                 print(f"  Warning: unknown tile '{ch}' at row {r}, col {c} — treating as grass")
-                row.append("G")
-        grid.append(row)
+                row.append(".")
+        gridLines.append("".join(row))
 
-    return grid
+    # Assemble output
+    output = []
+    output.append(str(budget))
+    output.append(f"{rows} {cols}")
+    output.extend(gridLines)
+    output.append(str(len(portalPairs)))
+    for r1, c1, r2, c2 in portalPairs:
+        output.append(f"{r1} {c1} {r2} {c2}")
 
-
-def saveCSV(grid: list[list[str]], filepath: Path):
-    """Write the grid to a CSV file."""
-    with open(filepath, "w", newline="") as f:
-        writer = csv.writer(f)
-        writer.writerows(grid)
+    return "\n".join(output)
 
 
 def processDate(puzzleDate: str, outputDir: Path) -> Path | None:
@@ -125,37 +123,43 @@ def processDate(puzzleDate: str, outputDir: Path) -> Path | None:
         print(f"  ERROR: No map data in API response for {puzzleDate}")
         return None
 
-    # Print puzzle metadata if available
+    # Print puzzle metadata
     name = data.get("name", "")
     author = data.get("author", "")
     budget = data.get("budget", "?")
-    levelID = data.get("id", data.get("levelId", ""))
     optimal = data.get("optimalScore", "")
     if name:
         print(f"  Puzzle: {name}" + (f" by {author}" if author else ""))
     print(f"  Budget: {budget} walls")
+    if optimal:
+        print(f"  Optimal: {optimal}")
 
-    grid = convertMapToCSVGrid(map_str)
-    rows, cols = len(grid), len(grid[0]) if grid else 0
+    inputText = convertToInputFormat(data)
+
+    # Count grid size from the output
+    outputLines = inputText.splitlines()
+    dimensions = outputLines[1].split()
+    rows, cols = dimensions[0], dimensions[1]
     print(f"  Grid: {rows}x{cols}")
 
-    filename = f"HorseEnclose_{puzzleDate}.csv"
+    # Save input file
+    filename = f"puzzle_{puzzleDate}.txt"
     filepath = outputDir / filename
-    saveCSV(grid, filepath)
+    with open(filepath, "w") as f:
+        f.write(inputText + "\n")
     print(f"  Saved: {filepath}")
 
-    # Save metadata (budget, etc.) to a companion JSON for the runner script
+    # Save metadata JSON
     meta = {
         "date": puzzleDate,
         "name": name,
         "author": author,
         "budget": budget,
         "optimal_score": optimal,
-        "levelID": levelID,
-        "rows": rows,
-        "cols": cols,
+        "rows": int(rows),
+        "cols": int(cols),
     }
-    metadataPath = outputDir / f"HorseEnclose_{puzzleDate}.json"
+    metadataPath = outputDir / f"puzzle_{puzzleDate}.json"
     with open(metadataPath, "w") as f:
         json.dump(meta, f, indent=2)
 
@@ -168,7 +172,6 @@ def parseDate(s: str) -> date:
 
 
 def main():
-    # Check for --output-dir flag
     args = sys.argv[1:]
     outputDir = Path("puzzles")
     if "--output-dir" in args:
@@ -179,16 +182,13 @@ def main():
     outputDir.mkdir(parents=True, exist_ok=True)
 
     if len(args) == 0:
-        # Today's puzzle
         today = date.today().isoformat()
         processDate(today, outputDir)
 
     elif len(args) == 1:
-        # Single date
         processDate(args[0], outputDir)
 
     elif len(args) == 2:
-        # Date range
         start = parseDate(args[0])
         end = parseDate(args[1])
         if start > end:
@@ -207,12 +207,10 @@ def main():
 
     else:
         print("Usage:")
-        print("  python encloseHorseScraper.py                          # Today's puzzle")
-        print("  python encloseHorseScraper.py 2026-03-12               # Specific date")
-        print("  python encloseHorseScraper.py 2025-12-30 2026-03-15    # Date range")
-        print("  python encloseHorseScraper.py 2026-03-12 --output-dir ./my_puzzles")
-        print()
-        print("Output goes to ./puzzles/ by default (CSV + JSON metadata per puzzle).")
+        print("  python enclose_horse_scraper.py                          # Today's puzzle")
+        print("  python enclose_horse_scraper.py 2026-03-12               # Specific date")
+        print("  python enclose_horse_scraper.py 2025-12-30 2026-03-15    # Date range")
+        print("  python enclose_horse_scraper.py --output-dir ./my_puzzles 2026-03-12")
 
 
 if __name__ == "__main__":
