@@ -1,36 +1,8 @@
-# Enclose Horse Scraper & Batch Runner
+# Enclose Batch Runner & Puzzles
 
-Tools for fetching daily [enclose.horse](https://enclose.horse) puzzles and batch-running a solver against them.
+[SCRAPER DEPRECATED] Tools for fetching daily [enclose.horse](https://enclose.horse) puzzles and batch-running a solver against them.
 
 Fetches puzzle data from the `enclose.horse/api/daily/{date}` endpoint and exports each puzzle in the [AlgoBOWL assignment input format](https://enclose.horse) with a companion JSON metadata file (containing the wall budget, optimal score, etc.).
-
-## Setup
-
-```bash
-pip install requests
-```
-
-## encloseHorseScraper.py
-
-### Usage
-
-```bash
-python encloseHorseScraper.py                              # Today's puzzle
-python encloseHorseScraper.py 2026-03-12                   # Specific date
-python encloseHorseScraper.py 2025-12-30 2026-03-16        # Date range
-python encloseHorseScraper.py --output-dir ./my_puzzles 2026-03-12
-```
-
-Output goes to `./puzzles/` by default:
-
-```
-puzzles/
-├── puzzle_2025-12-30.txt
-├── puzzle_2025-12-30.json
-├── puzzle_2025-12-31.txt
-├── puzzle_2025-12-31.json
-└── ...
-```
 
 ### Input Format (`.txt`)
 
